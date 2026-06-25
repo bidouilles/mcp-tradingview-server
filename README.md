@@ -16,7 +16,7 @@ FastMCP v2 server that exposes TradingView technical indicators and OHLCV data t
 
 1. Install [uv](https://astral.sh/uv) and Python 3.11+
 2. `uv venv --python 3.11 && source .venv/bin/activate`
-3. `uv pip install -e .`
+3. `uv sync --dev`
 4. Configure Claude Desktop (see below)
 
 ## Running
@@ -29,13 +29,104 @@ FastMCP v2 server that exposes TradingView technical indicators and OHLCV data t
 
 ## Tools
 
-- `get_indicators(symbol, exchange="BINANCE", timeframe="1h", all_indicators=True, export_result=False)` – full TradingView indicator snapshot; returns `success`, `symbol`, `exchange`, `timeframe`, and an `indicators` mapping.
-- `get_specific_indicators(symbol, indicators, exchange="BINANCE", timeframe="1h", export_result=False)` – filters the full snapshot to requested keys (case-insensitive) and echoes `requested_indicators`.
-- `get_historical_data(symbol, exchange="BINANCE", timeframe="1h", max_records=100, export_result=False)` – streams OHLCV candles via `Streamer`, returning `records_collected`, `data`, and optional `export_file`.
+### `get_indicators`
+
+Retrieve a full TradingView technical indicator snapshot for a symbol.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `symbol` | `str` | required | Trading symbol, e.g. `"BTCUSD"`, `"AAPL"`, `"EURUSD"` |
+| `exchange` | `str` | `"BINANCE"` | Exchange name |
+| `timeframe` | `str` | `"1h"` | Chart timeframe: `"1m"`, `"5m"`, `"15m"`, `"30m"`, `"1h"`, `"4h"`, `"1d"`, `"1w"`, `"1M"` |
+| `all_indicators` | `bool` | `True` | Fetch the full indicator set |
+| `export_result` | `bool` | `False` | Write the raw JSON payload to `export/` |
+
+**Return shape:**
+
+```json
+{
+  "success": true,
+  "symbol": "BTCUSD",
+  "exchange": "BINANCE",
+  "timeframe": "1h",
+  "indicators": { "RSI": 55.4, "MACD.macd": 123.5, ... }
+}
+```
+
+**Example:**
+
+```python
+await get_indicators("BTCUSD", exchange="BINANCE", timeframe="4h")
+```
+
+### `get_specific_indicators`
+
+Retrieve a filtered subset of indicators by name. Matching is case-insensitive and substring-based, so `"RSI"` matches `"RSI"`, `"RSI[1]"`, and `"Stoch.RSI.K"`.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `symbol` | `str` | required | Trading symbol |
+| `indicators` | `list[str]` | required | Indicator names to keep, e.g. `["RSI", "MACD", "EMA20"]` |
+| `exchange` | `str` | `"BINANCE"` | Exchange name |
+| `timeframe` | `str` | `"1h"` | Chart timeframe |
+| `export_result` | `bool` | `False` | Write the raw JSON payload to `export/` |
+
+**Return shape:**
+
+```json
+{
+  "success": true,
+  "symbol": "AAPL",
+  "exchange": "NASDAQ",
+  "timeframe": "1d",
+  "requested_indicators": ["RSI", "MACD"],
+  "indicators": { "RSI": 55.4, "MACD.macd": 123.5, "MACD.signal": 120.0 }
+}
+```
+
+**Example:**
+
+```python
+await get_specific_indicators("AAPL", indicators=["RSI", "MACD.macd", "EMA20"], exchange="NASDAQ")
+```
+
+### `get_historical_data`
+
+Stream OHLCV candlestick records for a symbol using the native `Streamer` timeframe support.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `symbol` | `str` | required | Trading symbol |
+| `exchange` | `str` | `"BINANCE"` | Exchange name |
+| `timeframe` | `str` | `"1h"` | Candle timeframe |
+| `max_records` | `int` | `100` | Maximum candles to return |
+| `export_result` | `bool` | `False` | Generate a JSON export path in the response |
+
+**Return shape:**
+
+```json
+{
+  "success": true,
+  "symbol": "BTCUSD",
+  "exchange": "BINANCE",
+  "timeframe": "5m",
+  "records_collected": 3,
+  "data": [
+    {"index": 0, "timestamp": 1700000000, "open": 65000, "high": 66000, "low": 64000, "close": 65500, "volume": 100.5}
+  ],
+  "export_file": "export/ohlc_btcusd_20240101-120000.json"
+}
+```
+
+**Example:**
+
+```python
+await get_historical_data("BTCUSD", timeframe="4h", max_records=50)
+```
 
 ## Resources & Exports
 
-- Resource `indicators/{symbol}` emits a formatted indicator report using `get_indicators` defaults.
+- Resource `indicators://{symbol}` emits a formatted indicator report using `get_indicators` defaults.
 - When `export_result=True`, JSON payloads are written to `export/`; keep large archives out of version control.
 
 ## Claude Desktop
@@ -101,7 +192,9 @@ Restart Claude Desktop after updating the configuration. The bundled `CLAUDE.md`
 
 ## Development
 
-- `uv run pytest` executes the asynchronous test suite in `test_server.py`.
+- `uv run pytest` runs the E2E suite in `tests/test_e2e.py`. The suite boots the server over stdio with mocked `tradingview_scraper` responses, so it runs fully offline.
+- `uv run pytest --cov-report=html` generates an HTML coverage report in `htmlcov/`.
+- `test_server.py` is a standalone manual smoke-test script; it is not run by pytest.
 - Use `logging.getLogger(__name__)` for diagnostics; avoid printing secrets.
 - Refer to `export/` for captured fixtures when updating tests or documentation.
 

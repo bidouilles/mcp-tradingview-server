@@ -56,16 +56,35 @@ async def get_indicators(
             timeframe=timeframe,
             allIndicators=all_indicators
         )
-        
+
+        # The scraper returns {"status": "success", "data": {...}} on success,
+        # or {"status": "failed"} on failure. Unwrap the data when present.
+        if isinstance(indicators, dict):
+            status = indicators.get("status", "success")
+            data = indicators.get("data", indicators)
+        else:
+            status = "success"
+            data = indicators
+
+        if status != "success":
+            logger.error(f"Scraper returned failed status for {symbol}: {status}")
+            return {
+                "success": False,
+                "symbol": symbol,
+                "exchange": exchange,
+                "timeframe": timeframe,
+                "error": status or "Scraper failed"
+            }
+
         logger.info(f"Successfully fetched indicators for {symbol}")
         return {
             "success": True,
             "symbol": symbol,
             "exchange": exchange,
             "timeframe": timeframe,
-            "indicators": indicators
+            "indicators": data
         }
-        
+
     except Exception as e:
         logger.error(f"Error fetching indicators for {symbol}: {str(e)}")
         return {
@@ -123,14 +142,33 @@ async def get_specific_indicators(
             timeframe=timeframe,
             allIndicators=True
         )
-        
+
+        # Unwrap the data payload when the scraper wraps it in a status envelope.
+        if isinstance(all_indicators, dict):
+            status = all_indicators.get("status", "success")
+            data = all_indicators.get("data", all_indicators)
+        else:
+            status = "success"
+            data = all_indicators
+
+        if status != "success":
+            logger.error(f"Scraper returned failed status for {symbol}: {status}")
+            return {
+                "success": False,
+                "symbol": symbol,
+                "exchange": exchange,
+                "timeframe": timeframe,
+                "requested_indicators": indicators,
+                "error": status or "Scraper failed"
+            }
+
         # Filter requested indicators
         filtered_indicators = {}
-        for key, value in all_indicators.items():
+        for key, value in data.items():
             for requested in indicators:
                 if requested.lower() in key.lower():
                     filtered_indicators[key] = value
-        
+
         logger.info(f"Successfully fetched {len(filtered_indicators)} indicators for {symbol}")
         return {
             "success": True,
@@ -140,7 +178,7 @@ async def get_specific_indicators(
             "requested_indicators": indicators,
             "indicators": filtered_indicators
         }
-        
+
     except Exception as e:
         logger.error(f"Error fetching indicators for {symbol}: {str(e)}")
         return {
@@ -148,6 +186,7 @@ async def get_specific_indicators(
             "symbol": symbol,
             "exchange": exchange,
             "timeframe": timeframe,
+            "requested_indicators": indicators,
             "error": str(e)
         }
 
@@ -224,7 +263,7 @@ async def get_historical_data(
         }
 
 
-@mcp.resource("indicators/{symbol}")
+@mcp.resource("indicators://{symbol}")
 async def get_indicator_resource(symbol: str) -> str:
     """
     Get current indicator values for a symbol as a resource.

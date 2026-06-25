@@ -125,10 +125,10 @@ await get_historical_data("BTCUSD", exchange="BINANCE", timeframe="4h", max_reco
 
 ## Available Resources
 
-### indicators/{symbol}
+### indicators://{symbol}
 Returns formatted text output of current indicator values for a symbol.
 
-**Example:** `indicators/BTCUSD`
+**Example:** `indicators://BTCUSD`
 
 ## Supported Exchanges
 

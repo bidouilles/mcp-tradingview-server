@@ -26,9 +26,9 @@ fi
 echo "Creating virtual environment..."
 uv venv --python 3.11
 
-# Install dependencies
+# Install dependencies (including dev group for pytest)
 echo "Installing dependencies..."
-if ! uv pip install -e .; then
+if ! uv sync --dev; then
     echo "❌ Installation failed. Please check the error message above."
     exit 1
 fi
@@ -151,3 +151,6 @@ echo "3. Alternative: Use uv run instead of uvx (see configuration above)"
 echo ""
 echo "📍 Check if uv/uvx is in PATH:"
 echo "   echo \$PATH | grep -q ~/.local/bin && echo \"✅ PATH ok\" || echo \"❌ Add ~/.local/bin to PATH\""
+echo ""
+echo "🧪 Run the offline E2E test suite:"
+echo "   uv run pytest"

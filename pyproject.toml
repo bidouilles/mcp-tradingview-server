@@ -7,11 +7,11 @@ name = "mcp-tradingview-server"
 version = "0.1.0"
 description = "MCP server for TradingView indicators using tradingview_scraper"
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.10"
 authors = [{ name = "Your Name", email = "your.email@example.com" }]
 dependencies = [
     "fastmcp>=2.0.0",
-    "setuptools>=70.0.0",
+    "setuptools>=70.0.0,<81",
     "tradingview-scraper>=0.4.8",
     "uvicorn[standard]>=0.29.0",
 ]
@@ -28,5 +28,24 @@ packages = []
 [tool.hatch.build.targets.sdist.force-include]
 "tradingview_server.py" = "tradingview_server.py"
 
-[tool.uv]
-dev-dependencies = ["pytest>=7.0.0", "pytest-asyncio>=0.21.0"]
+[dependency-groups]
+dev = ["pytest>=7.0.0", "pytest-asyncio>=0.21.0", "pytest-cov>=4.0.0"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+testpaths = ["tests"]
+addopts = "--cov=tradingview_server --cov=tests --cov-report=term-missing"
+
+[tool.coverage.run]
+source = ["tradingview_server", "tests"]
+parallel = true
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+
+[tool.coverage.html]
+directory = "htmlcov"
