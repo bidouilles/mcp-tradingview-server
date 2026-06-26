@@ -4,10 +4,18 @@ This document provides guidance for Claude AI when working with the MCP TradingV
 
 ## Overview
 
-This MCP server provides access to TradingView technical indicators and historical data through three main tools:
+This MCP server provides access to TradingView technical indicators, historical data, real-time streaming, and webhook alerts.
+
+**Core tools:**
 - `get_indicators`: Fetches all technical indicators for a trading symbol
 - `get_specific_indicators`: Retrieves specific named indicators
 - `get_historical_data`: Collects real-time OHLCV (candlestick) data
+- `screener`: Filters many symbols by an indicator expression
+- `batch_indicators`: Fetches a chosen indicator set for many symbols
+- `stream_indicators`: Streams real-time indicator updates over a WebSocket
+- `set_alert`: Registers a price/indicator condition that POSTs to a webhook
+- `list_alerts`: Lists registered alerts
+- `delete_alert`: Removes an alert by id
 
 ## Claude Workflow
 
@@ -123,6 +131,101 @@ await get_historical_data("BTCUSD", exchange="BINANCE", timeframe="4h", max_reco
 - `index`: Candle index
 - Additional metadata from the stream
 
+### 4. screener
+Screen a list of symbols using a boolean filter expression over their indicator values.
+
+**Parameters:**
+- `symbols` (required): List of trading symbols
+- `filter` (required): Boolean expression, e.g. `"RSI < 30 AND EMA20 > EMA50"`
+- `exchange` (optional): Exchange name (default: "BINANCE")
+- `timeframe` (optional): Chart timeframe (default: "1h")
+- `all_indicators` (optional): Fetch full indicator set (default: true)
+- `max_concurrency` (optional): Max parallel scraper calls (default: 10)
+
+**Example usage:**
+```python
+await screener(["BTCUSD", "ETHUSD"], filter="RSI < 30 AND EMA20 > EMA50")
+```
+
+### 5. batch_indicators
+Fetch a chosen indicator set for many symbols in a single call.
+
+**Parameters:**
+- `symbols` (required): List of trading symbols
+- `indicators` (required): List of indicator names, e.g. `["RSI", "MACD.macd"]`
+- `exchange` (optional): Exchange name (default: "BINANCE")
+- `timeframe` (optional): Chart timeframe (default: "1h")
+- `max_concurrency` (optional): Max parallel scraper calls (default: 10)
+
+**Example usage:**
+```python
+await batch_indicators(["BTCUSD", "ETHUSD"], indicators=["RSI", "MACD.macd"])
+```
+
+### 6. stream_indicators
+Open a real-time TradingView WebSocket stream for a symbol and collect indicator updates as they change. The stream combines live OHLCV data with periodic indicator snapshots.
+
+**Parameters:**
+- `symbol` (required): Trading symbol (e.g., "BTCUSD", "EURUSD")
+- `indicators` (required): List of indicator names to watch
+- `exchange` (optional): Exchange name (default: "BINANCE")
+- `timeframe` (optional): Chart timeframe (default: "1h")
+- `duration_seconds` (optional): How long to stream (default: 30)
+- `max_updates` (optional): Max updates to collect (default: 100)
+- `indicator_poll_interval` (optional): Seconds between indicator polls (default: 5.0)
+
+**Example usage:**
+```python
+await stream_indicators("BTCUSD", indicators=["RSI", "MACD.macd"], duration_seconds=60)
+```
+
+### 7. set_alert
+Register a price or indicator condition that fires a webhook when it becomes true. Alerts are persisted in SQLite and evaluated continuously by the background alert engine.
+
+**Parameters:**
+- `symbol` (required): Trading symbol
+- `condition` (required): Boolean indicator expression, e.g. `"RSI < 30"`
+- `webhook_url` (required): URL to POST to when the alert fires
+- `indicators` (required): Indicator names referenced by the condition
+- `exchange` (optional): Exchange name (default: "BINANCE")
+- `timeframe` (optional): Chart timeframe (default: "1h")
+- `max_triggers` (optional): Maximum number of times the alert may fire
+- `cooldown_seconds` (optional): Minimum seconds between repeat triggers (default: 0)
+
+**Example usage:**
+```python
+await set_alert(
+    "EURUSD",
+    condition="RSI < 30",
+    webhook_url="https://example.com/webhook",
+    indicators=["RSI"],
+    exchange="FX",
+    cooldown_seconds=300
+)
+```
+
+### 8. list_alerts
+List all registered alerts.
+
+**Parameters:**
+- `enabled_only` (optional): If True, return only enabled alerts (default: false)
+
+**Example usage:**
+```python
+await list_alerts(enabled_only=True)
+```
+
+### 9. delete_alert
+Delete an alert by id.
+
+**Parameters:**
+- `alert_id` (required): The id of the alert to delete
+
+**Example usage:**
+```python
+await delete_alert(1)
+```
+
 ## Available Resources
 
 ### indicators://{symbol}
@@ -237,6 +340,18 @@ When users ask about technical indicators or historical data, you can use these 
 6. "Stream real-time candlestick data for EURUSD"
    → Use `get_historical_data("EURUSD", exchange="FX", max_records=50)`
 
+7. "Stream RSI updates for Bitcoin for the next minute"
+   → Use `stream_indicators("BTCUSD", indicators=["RSI"], duration_seconds=60)`
+
+8. "Alert me when RSI on EURUSD drops below 30"
+   → Use `set_alert("EURUSD", condition="RSI < 30", webhook_url="https://example.com/webhook", indicators=["RSI"], exchange="FX", cooldown_seconds=300)`
+
+9. "Show my active alerts"
+   → Use `list_alerts(enabled_only=True)`
+
+10. "Remove alert 3"
+   → Use `delete_alert(3)`
+
 ## Best Practices
 
 1. Always specify the exchange when known for more accurate data
@@ -246,6 +361,10 @@ When users ask about technical indicators or historical data, you can use these 
 5. For specific indicators, use get_specific_indicators to reduce data overhead
 6. For historical price data, get_historical_data efficiently streams data in the requested timeframe
 7. Use full trading pairs for crypto (e.g., "BTCUSD", not "BTC") to avoid API errors
+8. For streaming, request only the indicators you need to minimize polling overhead
+9. For alerts, use `cooldown_seconds` to avoid a flood of webhook calls when a condition oscillates
+10. Always include all indicator names referenced in an alert `condition` in the `indicators` list
+11. Use `max_triggers` for one-shot or limited-use alerts
 
 ## Limitations
 

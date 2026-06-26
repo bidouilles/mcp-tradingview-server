@@ -188,3 +188,8 @@ exports/
 logs/
 temp/
 trading_mentor_system_prompt.md
+
+# Alerting SQLite databases
+alerts.db
+alerts.db-journal
+tests/alerts_test.db

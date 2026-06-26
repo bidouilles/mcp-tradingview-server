@@ -8,7 +8,17 @@ def test_list_tools(mcp_client):
     """Every tool exported by the server must be discoverable."""
     tools = mcp_client.run(mcp_client.list_tools())
     names = {tool.name for tool in tools.tools}
-    assert names == {"get_indicators", "get_specific_indicators", "get_historical_data", "screener", "batch_indicators"}
+    assert names == {
+        "get_indicators",
+        "get_specific_indicators",
+        "get_historical_data",
+        "screener",
+        "batch_indicators",
+        "stream_indicators",
+        "set_alert",
+        "list_alerts",
+        "delete_alert",
+    }
 
 
 def test_get_indicators(mcp_client):
@@ -477,3 +487,124 @@ def test_batch_indicators_empty_indicators(mcp_client):
 
     assert payload["success"] is False
     assert "indicators list must not be empty" in payload["error"]
+
+
+# ---------------------------------------------------------------------------
+# Streaming and alert tests
+# ---------------------------------------------------------------------------
+
+
+def test_stream_indicators(mcp_client):
+    """stream_indicators returns a finite list of synthetic updates."""
+    result = mcp_client.run(
+        mcp_client.call_tool(
+            "stream_indicators",
+            arguments={"symbol": "BTCUSD", "indicators": ["RSI", "MACD.macd"], "duration_seconds": 5},
+        )
+    )
+    payload = parse_tool_result(result)
+
+    assert payload["success"] is True
+    assert payload["symbol"] == "BTCUSD"
+    assert payload["exchange"] == "BINANCE"
+    assert payload["timeframe"] == "1h"
+    assert payload["updates_collected"] > 0
+    assert payload["updates_collected"] <= 5
+    first = payload["updates"][0]
+    assert "timestamp" in first
+    assert "indicators" in first
+    assert "RSI" in first["indicators"]
+    assert "MACD.macd" in first["indicators"]
+    assert "close" in first["indicators"]
+
+
+def test_stream_indicators_empty_indicators(mcp_client):
+    """stream_indicators rejects an empty indicator list."""
+    result = mcp_client.run(
+        mcp_client.call_tool(
+            "stream_indicators",
+            arguments={"symbol": "BTCUSD", "indicators": []},
+        )
+    )
+    payload = parse_tool_result(result)
+
+    assert payload["success"] is False
+    assert "indicators list must not be empty" in payload["error"]
+
+
+def _create_test_alert(mcp_client):
+    """Helper that creates a sample alert and returns its id."""
+    result = mcp_client.run(
+        mcp_client.call_tool(
+            "set_alert",
+            arguments={
+                "symbol": "EURUSD",
+                "condition": "RSI < 30",
+                "webhook_url": "https://example.com/webhook",
+                "indicators": ["RSI"],
+                "exchange": "FX",
+                "timeframe": "1h",
+                "cooldown_seconds": 60,
+            },
+        )
+    )
+    payload = parse_tool_result(result)
+    assert payload["success"] is True
+    alert = payload["alert"]
+    assert alert["symbol"] == "EURUSD"
+    assert alert["condition"] == "RSI < 30"
+    assert alert["webhook_url"] == "https://example.com/webhook"
+    assert alert["exchange"] == "FX"
+    assert alert["timeframe"] == "1h"
+    assert alert["enabled"] is True
+    assert alert["id"] is not None
+    return alert["id"]
+
+
+def test_set_alert(mcp_client):
+    """set_alert creates a persistent alert with a generated id."""
+    _create_test_alert(mcp_client)
+
+
+def test_list_and_delete_alerts(mcp_client):
+    """list_alerts and delete_alert manage alert CRUD."""
+    alert_id = _create_test_alert(mcp_client)
+
+    list_result = mcp_client.run(
+        mcp_client.call_tool("list_alerts", arguments={"enabled_only": False})
+    )
+    list_payload = parse_tool_result(list_result)
+    assert list_payload["success"] is True
+    assert any(a["id"] == alert_id for a in list_payload["alerts"])
+
+    delete_result = mcp_client.run(
+        mcp_client.call_tool("delete_alert", arguments={"alert_id": alert_id})
+    )
+    delete_payload = parse_tool_result(delete_result)
+    assert delete_payload["success"] is True
+    assert delete_payload["deleted"] is True
+
+    list_result = mcp_client.run(
+        mcp_client.call_tool("list_alerts", arguments={"enabled_only": False})
+    )
+    list_payload = parse_tool_result(list_result)
+    assert not any(a["id"] == alert_id for a in list_payload["alerts"])
+
+
+def test_set_alert_invalid_condition(mcp_client):
+    """set_alert validates the condition syntax before persisting."""
+    result = mcp_client.run(
+        mcp_client.call_tool(
+            "set_alert",
+            arguments={
+                "symbol": "BTCUSD",
+                "condition": "os.system('bad')",
+                "webhook_url": "https://example.com/webhook",
+                "indicators": ["RSI"],
+            },
+        )
+    )
+    payload = parse_tool_result(result)
+
+    assert payload["success"] is False
+    assert "Invalid condition" in payload["error"]

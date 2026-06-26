@@ -1,6 +1,8 @@
 """Offline mocks for tradingview_scraper used by the E2E test server."""
 
+import asyncio
 import sys
+import time
 
 INDICATORS_DATA = {
     "RSI": 55.4321,
@@ -140,6 +142,56 @@ def install_mocks() -> None:
     if server is not None:
         server.Indicators = FakeIndicators
         server.Streamer = FakeStreamer
+
+
+class FakeStreamClient:
+    """Offline, mockable stream client that yields synthetic indicator updates."""
+
+    def __init__(
+        self,
+        exchange: str,
+        symbol: str,
+        timeframe: str,
+        indicators=None,
+        poll_interval: float = 5.0,
+    ):
+        self.exchange = exchange
+        self.symbol = symbol
+        self.timeframe = timeframe
+        self.indicators = list(indicators) if indicators else []
+        self.poll_interval = poll_interval
+
+    async def stream(self, stop_event: asyncio.Event):
+        """Yield a small number of synthetic updates, then wait for stop_event."""
+        from tradingview_server import IndicatorUpdate
+
+        for i in range(5):
+            if stop_event.is_set():
+                break
+            indicators = {}
+            for name in self.indicators:
+                if name in INDICATORS_DATA:
+                    indicators[name] = INDICATORS_DATA[name]
+                elif name.upper() in INDICATORS_DATA:
+                    indicators[name] = INDICATORS_DATA[name.upper()]
+            indicators["close"] = 65000.0 + i * 100.0
+            yield IndicatorUpdate(
+                timestamp=time.time(),
+                symbol=self.symbol,
+                exchange=self.exchange,
+                timeframe=self.timeframe,
+                indicators=indicators,
+            )
+            await asyncio.sleep(0.01)
+
+
+def install_server_mocks() -> None:
+    """Install mocks that require the tradingview_server module to be loaded."""
+    import tradingview_server
+
+    tradingview_server.set_stream_client_class(FakeStreamClient)
+    tradingview_server.Indicators = FakeIndicators
+    tradingview_server.Streamer = FakeStreamer
 
 
 install_mocks()

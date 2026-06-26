@@ -216,6 +216,163 @@ await batch_indicators(
 )
 ```
 
+### `stream_indicators`
+
+Open a real-time TradingView WebSocket stream for a symbol and collect indicator updates as they change. The stream combines live OHLCV data from the TradingView WebSocket with periodic indicator snapshots for the requested indicator set, returning the collected updates once the stream completes.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `symbol` | `str` | required | Trading symbol, e.g. `"BTCUSD"`, `"EURUSD"` |
+| `indicators` | `list[str]` | required | Indicator names to watch, e.g. `["RSI", "MACD.macd"]` |
+| `exchange` | `str` | `"BINANCE"` | Exchange name |
+| `timeframe` | `str` | `"1h"` | Chart timeframe |
+| `duration_seconds` | `int` | `30` | How long to stream before returning |
+| `max_updates` | `int` | `100` | Maximum updates to collect |
+| `indicator_poll_interval` | `float` | `5.0` | Seconds between indicator polls |
+
+**Return shape:**
+
+```json
+{
+  "success": true,
+  "symbol": "BTCUSD",
+  "exchange": "BINANCE",
+  "timeframe": "1h",
+  "duration_seconds": 30,
+  "max_updates": 100,
+  "updates_collected": 3,
+  "updates": [
+    {
+      "timestamp": 1700000000.0,
+      "symbol": "BTCUSD",
+      "exchange": "BINANCE",
+      "timeframe": "1h",
+      "indicators": { "RSI": 55.4, "MACD.macd": 123.5, "close": 65000.0 }
+    }
+  ]
+}
+```
+
+**Example:**
+
+```python
+await stream_indicators("BTCUSD", indicators=["RSI", "MACD.macd"], duration_seconds=60)
+```
+
+### `set_alert`
+
+Register a price or indicator alert that fires a webhook when its condition becomes true. Alerts are persisted in SQLite and evaluated continuously by the background alert engine.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `symbol` | `str` | required | Trading symbol, e.g. `"BTCUSD"`, `"EURUSD"` |
+| `condition` | `str` | required | Boolean indicator expression, e.g. `"RSI < 30"` |
+| `webhook_url` | `str` | required | URL to POST to when the alert fires |
+| `indicators` | `list[str]` | required | Indicator names referenced by the condition |
+| `exchange` | `str` | `"BINANCE"` | Exchange name |
+| `timeframe` | `str` | `"1h"` | Chart timeframe |
+| `max_triggers` | `int` | `None` | Maximum number of times the alert may fire |
+| `cooldown_seconds` | `int` | `0` | Minimum seconds between repeat triggers |
+
+The condition syntax is identical to `screener`, so you can use comparisons, `AND`/`OR`, dotted names, and historical offsets.
+
+**Return shape:**
+
+```json
+{
+  "success": true,
+  "alert": {
+    "id": 1,
+    "symbol": "EURUSD",
+    "exchange": "FX",
+    "timeframe": "1h",
+    "indicators": ["RSI"],
+    "condition": "RSI < 30",
+    "webhook_url": "https://example.com/webhook",
+    "enabled": true,
+    "trigger_count": 0,
+    "max_triggers": null,
+    "cooldown_seconds": 60
+  }
+}
+```
+
+**Example:**
+
+```python
+await set_alert(
+    "EURUSD",
+    condition="RSI < 30",
+    webhook_url="https://example.com/webhook",
+    indicators=["RSI"],
+    exchange="FX",
+    cooldown_seconds=300
+)
+```
+
+### `list_alerts`
+
+List all registered alerts.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `enabled_only` | `bool` | `False` | If True, return only enabled alerts |
+
+**Return shape:**
+
+```json
+{
+  "success": true,
+  "count": 1,
+  "alerts": [{ ... }]
+}
+```
+
+### `delete_alert`
+
+Delete an alert by its id.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `alert_id` | `int` | required | The id of the alert to delete |
+
+**Return shape:**
+
+```json
+{
+  "success": true,
+  "alert_id": 1,
+  "deleted": true
+}
+```
+
+## Alert Engine & Webhooks
+
+When the server starts, a background alert engine opens a TradingView stream for every unique `(exchange, symbol, timeframe)` that has enabled alerts. It evaluates each alert's condition against the latest indicator snapshot and POSTs a JSON payload to the configured `webhook_url` when the condition is met.
+
+Webhook delivery uses exponential backoff retry:
+
+- `MAX_WEBHOOK_RETRIES` (default `3`) — retries after the initial attempt
+- `WEBHOOK_RETRY_BACKOFF_SECONDS` (default `2.0`) — base delay between retries
+- `WEBHOOK_TIMEOUT_SECONDS` (default `10.0`) — request timeout
+
+The webhook payload looks like:
+
+```json
+{
+  "alert_id": 1,
+  "symbol": "EURUSD",
+  "exchange": "FX",
+  "timeframe": "1h",
+  "condition": "RSI < 30",
+  "indicators": { "RSI": 25.0, "close": 1.0850 },
+  "timestamp": 1700000000.0,
+  "trigger_count": 1
+}
+```
+
+Alert persistence is stored in `alerts.db` by default; override with `ALERTS_DB_PATH`. The engine tick interval can be changed with `ALERT_ENGINE_INTERVAL_SECONDS`.
+
 ## Resources & Exports
 
 - Resource `indicators://{symbol}` emits a formatted indicator report using `get_indicators` defaults.
@@ -284,7 +441,7 @@ Restart Claude Desktop after updating the configuration. The bundled `CLAUDE.md`
 
 ## Development
 
-- `uv run pytest` runs the E2E suite in `tests/test_e2e.py`. The suite boots the server over stdio with mocked `tradingview_scraper` responses, so it runs fully offline.
+- `uv run pytest` runs the E2E suite in `tests/test_e2e.py` plus unit tests in `tests/test_streaming_alerts.py`. The suite boots the server over stdio with mocked `tradingview_scraper` and `WebSocket` responses, so it runs fully offline.
 - `uv run pytest --cov-report=html` generates an HTML coverage report in `htmlcov/`.
 - `test_server.py` is a standalone manual smoke-test script; it is not run by pytest.
 - Use `logging.getLogger(__name__)` for diagnostics; avoid printing secrets.
