@@ -1,0 +1,40 @@
+# Build / dependency artifacts
+node_modules
+__pycache__
+*.pyc
+*.pyo
+.venv
+venv
+.pnpm-store
+
+# Git / local config
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Data / logs (mount these at runtime instead)
+data
+logs
+*.log
+
+# Tests / docs (not needed for runtime image)
+tests
+test
+docs
+*.md
+!README.md
+
+# IDE / editor files
+.vscode
+.idea
+*.swp
+*.swo
+
+# Lock files handled by package manager
+# (keep package-lock.json / yarn.lock / pnpm-lock.yaml for reproducible installs)
