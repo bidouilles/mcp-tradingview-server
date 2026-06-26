@@ -58,6 +58,15 @@ OHLCV_DATA = [
     {"index": 4, "timestamp": 1700000400, "open": 67500.0, "high": 68500.0, "low": 67000.0, "close": 68000.0, "volume": 300.0},
 ]
 
+# Symbol-specific indicator overrides for testing screener/batch filters.
+# Any symbol listed here gets a copy of INDICATORS_DATA with these patches applied.
+SYMBOL_OVERRIDES = {
+    "OVERSOLD": {"RSI": 25.0},
+    "WEAK": {"RSI": 28.0, "EMA20": 62000.0, "EMA50": 63000.0},
+    "BEARISH": {"EMA20": 62000.0, "EMA50": 63000.0},
+    "NOEMA20": {"EMA20": None},  # Removes the key so filters can exercise missing data.
+}
+
 
 class FakeIndicators:
     """Drop-in replacement for tradingview_scraper.symbols.technicals.Indicators."""
@@ -79,7 +88,14 @@ class FakeIndicators:
             return {"status": "failed"}
         if symbol == "CRASH":
             raise RuntimeError("indicators scraper crashed")
-        return {"status": "success", "data": INDICATORS_DATA.copy()}
+        data = INDICATORS_DATA.copy()
+        overrides = SYMBOL_OVERRIDES.get(symbol, {})
+        for key, value in overrides.items():
+            if value is None:
+                data.pop(key, None)
+            else:
+                data[key] = value
+        return {"status": "success", "data": data}
 
 
 class FakeStreamer:

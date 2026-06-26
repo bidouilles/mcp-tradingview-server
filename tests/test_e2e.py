@@ -1,14 +1,14 @@
 """End-to-end tests for the MCP TradingView server over stdio with mocked scraper data."""
 
 from tests.conftest import parse_resource_result, parse_tool_result
-from tests.mocks import INDICATORS_DATA, OHLCV_DATA
+from tests.mocks import INDICATORS_DATA, OHLCV_DATA, SYMBOL_OVERRIDES
 
 
 def test_list_tools(mcp_client):
     """Every tool exported by the server must be discoverable."""
     tools = mcp_client.run(mcp_client.list_tools())
     names = {tool.name for tool in tools.tools}
-    assert names == {"get_indicators", "get_specific_indicators", "get_historical_data"}
+    assert names == {"get_indicators", "get_specific_indicators", "get_historical_data", "screener", "batch_indicators"}
 
 
 def test_get_indicators(mcp_client):
@@ -238,3 +238,242 @@ def test_resource_indicators_failure(mcp_client):
     text = parse_resource_result(result)
 
     assert "Error fetching indicators for INVALID" in text
+
+
+# ---------------------------------------------------------------------------
+# Screener tests
+# ---------------------------------------------------------------------------
+
+
+def test_screener_matches_with_and(mcp_client):
+    """screener returns only symbols that satisfy all filter conditions."""
+    result = mcp_client.run(
+        mcp_client.call_tool(
+            "screener",
+            arguments={
+                "symbols": ["OVERSOLD", "WEAK", "BTCUSD"],
+                "filter": "RSI < 30 AND EMA20 > EMA50",
+            },
+        )
+    )
+    payload = parse_tool_result(result)
+
+    assert payload["success"] is True
+    assert payload["exchange"] == "BINANCE"
+    assert payload["timeframe"] == "1h"
+    assert payload["filter"] == "RSI < 30 AND EMA20 > EMA50"
+    assert payload["total_evaluated"] == 3
+    assert payload["match_count"] == 1
+    assert payload["matches"] == ["OVERSOLD"]
+    assert payload["errors"] == []
+
+
+def test_screener_matches_with_or(mcp_client):
+    """screener supports OR logic across symbols."""
+    result = mcp_client.run(
+        mcp_client.call_tool(
+            "screener",
+            arguments={
+                "symbols": ["OVERSOLD", "WEAK", "BEARISH", "BTCUSD"],
+                "filter": "RSI < 30 OR EMA20 < EMA50",
+            },
+        )
+    )
+    payload = parse_tool_result(result)
+
+    assert payload["success"] is True
+    assert set(payload["matches"]) == {"OVERSOLD", "WEAK", "BEARISH"}
+    assert payload["match_count"] == 3
+
+
+def test_screener_historical_offset_and_dotted_names(mcp_client):
+    """screener supports RSI[1] and dotted indicator names like MACD.macd."""
+    result = mcp_client.run(
+        mcp_client.call_tool(
+            "screener",
+            arguments={
+                "symbols": ["BTCUSD", "ETHUSD"],
+                "filter": "RSI[1] < 60 AND MACD.macd > MACD.signal",
+            },
+        )
+    )
+    payload = parse_tool_result(result)
+
+    assert payload["success"] is True
+    assert set(payload["matches"]) == {"BTCUSD", "ETHUSD"}
+
+
+def test_screener_with_errors(mcp_client):
+    """screener reports per-symbol failures without aborting the whole batch."""
+    result = mcp_client.run(
+        mcp_client.call_tool(
+            "screener",
+            arguments={
+                "symbols": ["OVERSOLD", "INVALID", "CRASH", "BTCUSD"],
+                "filter": "RSI < 30",
+            },
+        )
+    )
+    payload = parse_tool_result(result)
+
+    assert payload["success"] is True
+    assert payload["matches"] == ["OVERSOLD"]
+    assert payload["match_count"] == 1
+    error_symbols = {e["symbol"] for e in payload["errors"]}
+    assert error_symbols == {"INVALID", "CRASH"}
+
+
+def test_screener_invalid_filter(mcp_client):
+    """An unsafe or malformed filter is rejected before any network calls."""
+    result = mcp_client.run(
+        mcp_client.call_tool(
+            "screener",
+            arguments={
+                "symbols": ["BTCUSD"],
+                "filter": "os.system('echo bad')",
+            },
+        )
+    )
+    payload = parse_tool_result(result)
+
+    assert payload["success"] is False
+    assert "Invalid filter" in payload["error"]
+
+
+def test_screener_empty_symbols(mcp_client):
+    """screener rejects an empty symbol list."""
+    result = mcp_client.run(
+        mcp_client.call_tool(
+            "screener",
+            arguments={"symbols": [], "filter": "RSI < 30"},
+        )
+    )
+    payload = parse_tool_result(result)
+
+    assert payload["success"] is False
+    assert "symbols list must not be empty" in payload["error"]
+
+
+def test_screener_timeframe_validation(mcp_client):
+    """screener validates the timeframe before fetching data."""
+    result = mcp_client.run(
+        mcp_client.call_tool(
+            "screener",
+            arguments={
+                "symbols": ["BTCUSD"],
+                "filter": "RSI < 100",
+                "timeframe": "10y",
+            },
+        )
+    )
+    payload = parse_tool_result(result)
+
+    assert payload["success"] is False
+    assert "Unsupported timeframe" in payload["error"]
+
+
+# ---------------------------------------------------------------------------
+# Batch indicators tests
+# ---------------------------------------------------------------------------
+
+
+def test_batch_indicators_tidy_table(mcp_client):
+    """batch_indicators returns a tidy table with one row per (symbol, indicator)."""
+    result = mcp_client.run(
+        mcp_client.call_tool(
+            "batch_indicators",
+            arguments={
+                "symbols": ["BTCUSD", "ETHUSD"],
+                "indicators": ["RSI", "MACD.macd"],
+            },
+        )
+    )
+    payload = parse_tool_result(result)
+
+    assert payload["success"] is True
+    assert payload["exchange"] == "BINANCE"
+    assert payload["timeframe"] == "1h"
+    assert payload["requested_indicators"] == ["RSI", "MACD.macd"]
+    assert payload["total_symbols"] == 2
+    assert payload["rows"] == 4
+
+    table = payload["table"]
+    assert len(table) == 4
+    keys = {(row["symbol"], row["indicator"]) for row in table}
+    assert keys == {
+        ("BTCUSD", "RSI"),
+        ("BTCUSD", "MACD.macd"),
+        ("ETHUSD", "RSI"),
+        ("ETHUSD", "MACD.macd"),
+    }
+    for row in table:
+        assert row["exchange"] == "BINANCE"
+        assert row["timeframe"] == "1h"
+        assert row["indicator"] in INDICATORS_DATA
+        assert row["value"] == INDICATORS_DATA[row["indicator"]]
+
+
+def test_batch_indicators_case_insensitive(mcp_client):
+    """Indicator matching in batch_indicators is case-insensitive."""
+    result = mcp_client.run(
+        mcp_client.call_tool(
+            "batch_indicators",
+            arguments={
+                "symbols": ["BTCUSD"],
+                "indicators": ["rsi", "macd.macd"],
+            },
+        )
+    )
+    payload = parse_tool_result(result)
+
+    assert payload["success"] is True
+    indicators = {row["indicator"] for row in payload["table"]}
+    assert indicators == {"RSI", "MACD.macd"}
+
+
+def test_batch_indicators_with_failure(mcp_client):
+    """batch_indicators records per-symbol failures but returns successful rows."""
+    result = mcp_client.run(
+        mcp_client.call_tool(
+            "batch_indicators",
+            arguments={
+                "symbols": ["BTCUSD", "INVALID", "ETHUSD"],
+                "indicators": ["RSI"],
+            },
+        )
+    )
+    payload = parse_tool_result(result)
+
+    assert payload["success"] is True
+    table_symbols = {row["symbol"] for row in payload["table"]}
+    assert table_symbols == {"BTCUSD", "ETHUSD"}
+    error_symbols = {e["symbol"] for e in payload["errors"]}
+    assert error_symbols == {"INVALID"}
+
+
+def test_batch_indicators_empty_symbols(mcp_client):
+    """batch_indicators rejects an empty symbol list."""
+    result = mcp_client.run(
+        mcp_client.call_tool(
+            "batch_indicators",
+            arguments={"symbols": [], "indicators": ["RSI"]},
+        )
+    )
+    payload = parse_tool_result(result)
+
+    assert payload["success"] is False
+    assert "symbols list must not be empty" in payload["error"]
+
+
+def test_batch_indicators_empty_indicators(mcp_client):
+    """batch_indicators rejects an empty indicator list."""
+    result = mcp_client.run(
+        mcp_client.call_tool(
+            "batch_indicators",
+            arguments={"symbols": ["BTCUSD"], "indicators": []},
+        )
+    )
+    payload = parse_tool_result(result)
+
+    assert payload["success"] is False
+    assert "indicators list must not be empty" in payload["error"]

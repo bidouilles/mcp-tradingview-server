@@ -124,6 +124,98 @@ Stream OHLCV candlestick records for a symbol using the native `Streamer` timefr
 await get_historical_data("BTCUSD", timeframe="4h", max_records=50)
 ```
 
+### `screener`
+
+Evaluate a boolean filter expression across many symbols in one call and return the symbols that match. Concurrency is bounded to keep the load polite.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `symbols` | `list[str]` | required | Symbols to evaluate, max 100 |
+| `filter` | `str` | required | Boolean expression over indicator names, e.g. `"RSI < 30 AND EMA20 > EMA50"` |
+| `exchange` | `str` | `"BINANCE"` | Exchange name |
+| `timeframe` | `str` | `"1h"` | Chart timeframe |
+| `all_indicators` | `bool` | `True` | Fetch the full indicator set for each symbol |
+| `max_concurrency` | `int` | `10` | Max parallel scraper calls (1–20) |
+
+**Filter syntax**
+
+- Comparison operators: `<`, `<=`, `>`, `>=`, `==`, `!=`
+- Logical operators: `AND`, `OR`, `NOT` (case-insensitive)
+- Parentheses for grouping
+- Dotted indicator names: `MACD.macd > MACD.signal`
+- Historical offsets: `RSI[1] < 30` (uses the previous period)
+
+**Return shape:**
+
+```json
+{
+  "success": true,
+  "exchange": "BINANCE",
+  "timeframe": "1h",
+  "filter": "RSI < 30 AND EMA20 > EMA50",
+  "total_evaluated": 3,
+  "match_count": 1,
+  "matches": ["ETHUSD"],
+  "errors": []
+}
+```
+
+**Example:**
+
+```python
+await screener(
+    ["BTCUSD", "ETHUSD", "SOLUSDT"],
+    filter="RSI < 30 AND EMA20 > EMA50",
+    exchange="BINANCE",
+    timeframe="1h"
+)
+```
+
+### `batch_indicators`
+
+Fetch a chosen indicator set for many symbols in one call and return a tidy table with one row per `(symbol, indicator)`.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `symbols` | `list[str]` | required | Symbols to evaluate, max 100 |
+| `indicators` | `list[str]` | required | Indicator names to fetch, e.g. `["RSI", "MACD.macd"]`, max 50 |
+| `exchange` | `str` | `"BINANCE"` | Exchange name |
+| `timeframe` | `str` | `"1h"` | Chart timeframe |
+| `max_concurrency` | `int` | `10` | Max parallel scraper calls (1–20) |
+
+Matching is case-insensitive and exact per indicator name (so `RSI` returns `RSI` but not `RSI[1]` or `Stoch.RSI.K`).
+
+**Return shape:**
+
+```json
+{
+  "success": true,
+  "exchange": "BINANCE",
+  "timeframe": "1h",
+  "requested_indicators": ["RSI", "MACD.macd"],
+  "total_symbols": 2,
+  "rows": 4,
+  "table": [
+    {"symbol": "BTCUSD", "exchange": "BINANCE", "timeframe": "1h", "indicator": "RSI", "value": 55.4},
+    {"symbol": "BTCUSD", "exchange": "BINANCE", "timeframe": "1h", "indicator": "MACD.macd", "value": 123.5},
+    {"symbol": "ETHUSD", "exchange": "BINANCE", "timeframe": "1h", "indicator": "RSI", "value": 52.1},
+    {"symbol": "ETHUSD", "exchange": "BINANCE", "timeframe": "1h", "indicator": "MACD.macd", "value": 98.7}
+  ],
+  "errors": []
+}
+```
+
+**Example:**
+
+```python
+await batch_indicators(
+    ["BTCUSD", "ETHUSD", "SOLUSDT"],
+    indicators=["RSI", "MACD.macd", "EMA20"],
+    exchange="BINANCE",
+    timeframe="4h"
+)
+```
+
 ## Resources & Exports
 
 - Resource `indicators://{symbol}` emits a formatted indicator report using `get_indicators` defaults.
