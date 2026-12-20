@@ -29,7 +29,7 @@ async def test_server():
     print("Test 2: Getting specific indicators (RSI, MACD) for AAPL...")
     result = await get_specific_indicators(
         "AAPL", 
-        indicators=["RSI", "MACD"],
+        indicators=["RSI", "MACD.macd"],
         exchange="NASDAQ",
         timeframe="1d"
     )

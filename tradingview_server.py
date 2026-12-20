@@ -97,7 +97,8 @@ async def get_specific_indicators(
                      "Mom", "UO", "W.R"
                    - Trend: "ADX", "ADX+DI", "ADX-DI", "MACD.macd", "MACD.signal", "AO"
                    - Other: "BBPower", "Ichimoku.BLine", "close"
-                   - Pivot Points: "Pivot.M.Classic.*", "Pivot.M.Fibonacci.*", etc.
+                   - Pivot Points: "Pivot.M.<Classic|Fibonacci|Camarilla|Woodie>.<S3|S2|S1|Middle|R1|R2|R3>",
+                     "Pivot.M.Demark.<S1|Middle|R1>"
                    - Recommendations: "Recommend.All", "Recommend.MA", "Recommend.Other"
                    Example: ["RSI", "MACD.macd", "EMA20"]
         exchange: Exchange name (default: "BINANCE")
@@ -116,29 +117,23 @@ async def get_specific_indicators(
             export_type='json' if export_result else None
         )
         
-        # Scrape all indicators first (API limitation)
-        all_indicators = indicators_scraper.scrape(
+        result = indicators_scraper.scrape(
             symbol=symbol,
             exchange=exchange,
             timeframe=timeframe,
-            allIndicators=True
+            indicators=indicators
         )
-        
-        # Filter requested indicators
-        filtered_indicators = {}
-        for key, value in all_indicators.items():
-            for requested in indicators:
-                if requested.lower() in key.lower():
-                    filtered_indicators[key] = value
-        
-        logger.info(f"Successfully fetched {len(filtered_indicators)} indicators for {symbol}")
+        if result.get("status") != "success":
+            raise RuntimeError("TradingView scanner request failed")
+
+        logger.info(f"Successfully fetched {len(result['data'])} indicators for {symbol}")
         return {
             "success": True,
             "symbol": symbol,
             "exchange": exchange,
             "timeframe": timeframe,
             "requested_indicators": indicators,
-            "indicators": filtered_indicators
+            "indicators": result["data"]
         }
         
     except Exception as e:
